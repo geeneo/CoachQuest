@@ -1,5 +1,6 @@
-import { CalendarDays, Gauge, Sparkles, Trash2, Trophy, X } from "lucide-react";
+import { CalendarDays, CalendarPlus, CalendarRange, Gauge, Sparkles, Trash2, Trophy, X } from "lucide-react";
 import RacePacing from "../components/RacePacing.jsx";
+import RaceCalendar from "../components/RaceCalendar.jsx";
 import { Fragment, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useApi } from "../hooks/useApi.js";
@@ -77,6 +78,12 @@ export default function Races() {
       setError(e.message),
     );
   };
+  // The race calendar: publish one of my races there (it becomes the event's first entry).
+  const publish = (race) =>
+    confirm(`Put ${race.name} on the race calendar, so others can add it to their races?`) &&
+    api("/api/race-events", { method: "POST", body: { from_race_id: race.id } }).then(races.reload, (e) =>
+      setError(e.message),
+    );
   const remove = (race) =>
     confirm(`Delete ${race.name}?`) &&
     api(`/api/races/${race.id}`, { method: "DELETE" }).then(races.reload, (e) => setError(e.message));
@@ -100,6 +107,7 @@ export default function Races() {
         the AI coach which target CTL that needs and whether it's realistic. Its suggestion is only saved when you click
         Use.
       </p>
+      {!athleteId && <RaceCalendar disciplines={disciplines.data} onJoined={races.reload} />}
       {error && <div className="error">{error}</div>}
       <section className="card">
         <div className="table-wrap">
@@ -202,6 +210,27 @@ export default function Races() {
                     >
                       <CalendarDays size={16} />
                     </button>
+                    {r.event_id ? (
+                      <Link
+                        className="icon-btn active"
+                        to={`/race-events/${r.event_id}`}
+                        title="On the race calendar: who's racing, course notes, shared results"
+                        aria-label={`Event page of ${r.name}`}
+                      >
+                        <CalendarRange size={16} />
+                      </Link>
+                    ) : (
+                      !athleteId && (
+                        <button
+                          className="icon-btn"
+                          title="Put this race on the race calendar for others to add"
+                          aria-label={`Publish ${r.name} to the race calendar`}
+                          onClick={() => publish(r)}
+                        >
+                          <CalendarPlus size={16} />
+                        </button>
+                      )
+                    )}
                     <button className="icon-btn" aria-label={`Delete ${r.name}`} onClick={() => remove(r)}>
                       <Trash2 size={16} />
                     </button>

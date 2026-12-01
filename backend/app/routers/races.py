@@ -104,6 +104,10 @@ def race_out(r: Race, today: date | None = None) -> dict:
         "stages": race_stages.with_dates(r.stages, r.target_date),
         "stage_totals": race_stages.totals(r.stages or []),
         "segment_id": r.segment_id,
+        # The race calendar (race_events.py): its event, and what the athlete shares with its entrants.
+        "event_id": r.event_id,
+        "share_entry": r.share_entry,
+        "share_result": r.share_result,
     }
 
 

@@ -331,6 +331,49 @@ class Race(Base):
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # When the athlete was reminded to write the post-race update (race_jobs.py): once per race.
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # The race calendar (race_events.py): the shared event this race is an entry in, whether the athlete
+    # shows as entered to the other entrants, and whether they share their result with them afterwards.
+    event_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    share_entry: Mapped[bool] = mapped_column(Boolean, default=True)
+    share_result: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class RaceEvent(Base):
+    """An event on the race calendar (race_events.py): published once by an admin or an athlete, added to
+    their races by any athlete. Fixing it here updates every race entered in it."""
+
+    __tablename__ = "race_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    short_name: Mapped[str] = mapped_column(String(20), default="")
+    discipline: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    event_date: Mapped[date] = mapped_column(Date, index=True)
+    start_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    days: Mapped[int] = mapped_column(Integer, default=1)
+    stages: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # The course: a copy of a saved route (segments.py fields), copied to each entrant's routes on joining.
+    route: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    website: Mapped[str] = mapped_column(String(300), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class EventNote(Base):
+    """A course note on a calendar event: tips, climbs, water points, logistics (race_events.py)."""
+
+    __tablename__ = "event_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("race_events.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Plan(Base):
@@ -871,6 +914,9 @@ _ADDED_COLUMNS = {
         "riding": "VARCHAR(10)",
         "result": "JSON",
         "reminded_at": "DATETIME",
+        "event_id": "INTEGER",
+        "share_entry": "BOOLEAN NOT NULL DEFAULT 1",
+        "share_result": "BOOLEAN NOT NULL DEFAULT 0",
     },
     "platform_workouts": {"collection": "VARCHAR(160) NOT NULL DEFAULT ''"},
     "grants": {"role": "VARCHAR(10) NOT NULL DEFAULT 'coach'"},
