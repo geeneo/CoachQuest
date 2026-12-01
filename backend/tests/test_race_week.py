@@ -4,9 +4,10 @@ and athletes missing training values (Admin → Users)."""
 import asyncio
 from datetime import date, timedelta
 
+from conftest import Proxy
+
 from app import admin_users, mailer, race_jobs, weather
 from app.db import EventNote, Race, RaceEvent, Segment, SessionLocal, User
-from tests.conftest import Proxy
 
 TODAY = date(2026, 3, 2)
 RACE = TODAY + timedelta(days=3)
