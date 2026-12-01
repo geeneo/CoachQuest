@@ -10,6 +10,11 @@ The export has no zones, but every workout's IF (intensity factor) and TSS come 
 - max HR: the highest workout max that another one comes close to (a single spike is a sensor glitch).
 
 Only the most recent sessions count (thresholds change), and a value needs a few sessions behind it.
+
+History: the same, a quarter at a time over the whole export, so earlier workouts can be scored with the
+threshold they had then (fitness.threshold_at). A quarter starts a new value only when it differs from the
+last one by CHANGE_SHARE or more (a few watts either way is the estimate, not a new FTP); the first value
+counts from the start (from: None).
 """
 
 import csv
@@ -22,6 +27,12 @@ RIDES = {"bike", "mtb", "cycling", "road bike", "mountain bike"}
 RUNS = {"run", "running"}
 RECENT = 30  # sessions per value, the latest
 MIN_SESSIONS = 3
+CHANGE_SHARE = 0.03
+PICK = {
+    "ftp_watts": lambda v: _pct(v, 0.8),
+    "run_ftp_watts": lambda v: _pct(v, 0.8),
+    "lthr_bpm": statistics.median,
+}
 
 
 def _num(v) -> float | None:
@@ -82,17 +93,52 @@ def _value(samples: list[tuple[str, float]], how: str, pick) -> dict | None:
     }
 
 
-def estimate(text: str) -> dict:
-    rows = _rows(text)
-    power = {"ftp_watts": [], "run_ftp_watts": []}
-    lthr = []
+def _samples(rows: list[dict]) -> dict[str, list[tuple[str, float]]]:
+    """Each workout's own estimate of the threshold it was scored with, by field, oldest first."""
+    out = {"ftp_watts": [], "run_ftp_watts": [], "lthr_bpm": []}
     for r in rows:
         if r["power"] and r["if"] and r["if"] > 0.3:
             key = "ftp_watts" if r["type"] in RIDES else "run_ftp_watts" if r["type"] in RUNS else None
             if key:
-                power[key].append((r["day"], r["power"] / r["if"]))
+                out[key].append((r["day"], r["power"] / r["if"]))
         elif r["hr"] and r["tss"] and r["hours"] and r["hours"] >= 0.3 and r["type"] not in {"walk", "hike"}:
-            lthr.append((r["day"], r["hr"] / math.sqrt(r["tss"] / (100 * r["hours"]))))
+            out["lthr_bpm"].append((r["day"], r["hr"] / math.sqrt(r["tss"] / (100 * r["hours"]))))
+    return out
+
+
+def _quarter_start(day: str) -> str:
+    d = date.fromisoformat(day)
+    return date(d.year, 3 * ((d.month - 1) // 3) + 1, 1).isoformat()
+
+
+def history(samples: dict[str, list[tuple[str, float]]]) -> dict[str, list[dict]]:
+    """Per field, the threshold over time: [{"from": None | "YYYY-MM-DD", "value", "sessions"}]. Only fields
+    where it changed (one value is the current estimate, not a history)."""
+    out = {}
+    for field, rows in samples.items():
+        quarters: dict[str, list[float]] = {}
+        for day, v in rows:
+            quarters.setdefault(_quarter_start(day), []).append(v)
+        entries = []
+        for start in sorted(quarters):
+            vals = quarters[start]
+            if len(vals) < MIN_SESSIONS:
+                continue
+            value = round(PICK[field](vals))
+            if entries and abs(value - entries[-1]["value"]) < CHANGE_SHARE * entries[-1]["value"]:
+                entries[-1]["sessions"] += len(vals)
+                continue
+            entries.append({"from": start if entries else None, "value": value, "sessions": len(vals)})
+        if len(entries) >= 2:
+            out[field] = entries
+    return out
+
+
+def estimate(text: str) -> dict:
+    rows = _rows(text)
+    samples = _samples(rows)
+    power = {k: samples[k] for k in ("ftp_watts", "run_ftp_watts")}
+    lthr = samples["lthr_bpm"]
     out = {
         "ftp_watts": _value(
             power["ftp_watts"], "bike workouts: average power ÷ IF (steady ones)", lambda v: _pct(v, 0.8)
@@ -115,4 +161,5 @@ def estimate(text: str) -> dict:
         "from": days[0] if days else None,
         "to": days[-1] if days else None,
         "values": {k: v for k, v in out.items() if v},
+        "history": history(samples),
     }

@@ -135,3 +135,33 @@ def test_api_reads_csv_or_zip_and_saves_nothing(make_user):
     coach.post(f"/api/grants/{g['id']}/accept")
     assert coach.post(url, json=body).json()["values"]["lthr_bpm"]["value"] == 181
     assert coach.post(url, json={"csv": "Date,TSS\n2026-01-01,50\n"}).status_code == 422
+
+
+def _rides(month: str, ftp: int, n: int = 5, start: int = 1) -> list[dict]:
+    return [
+        {
+            "WorkoutType": "Bike",
+            "WorkoutDay": f"{month}-{start + i:02d}",
+            "TimeTotalInHours": 1,
+            "PowerAverage": ftp * 0.75,
+            "IF": 0.75,
+            "TSS": 56,
+        }  # fmt: skip
+        for i in range(n)
+    ]
+
+
+def test_history_by_quarter():
+    rows = (
+        _rides("2025-01", 170) + _rides("2025-04", 172)  # within 3%: the same FTP
+        + _rides("2025-07", 185) + _rides("2025-10", 2, n=2)  # too few to count
+        + _rides("2026-01", 160)
+    )  # fmt: skip
+    hist = tp_thresholds.estimate(export(rows))["history"]
+    assert hist["ftp_watts"] == [
+        {"from": None, "value": 170, "sessions": 10},
+        {"from": "2025-07-01", "value": 185, "sessions": 5},
+        {"from": "2026-01-01", "value": 160, "sessions": 5},
+    ]
+    # One FTP all along: no history to offer.
+    assert "ftp_watts" not in tp_thresholds.estimate(export(_rides("2025-01", 170) + _rides("2025-04", 171)))["history"]

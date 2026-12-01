@@ -250,6 +250,7 @@ def thresholds_from_trainingpeaks(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     out["current"] = {k: getattr(target, k) for k in ("ftp_watts", "run_ftp_watts", "lthr_bpm", "max_hr_bpm")}
+    out["history_now"] = target.threshold_history or []
     return out
 
 
