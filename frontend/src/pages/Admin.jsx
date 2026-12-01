@@ -358,6 +358,7 @@ function Users({ onChange }) {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState("attention");
   const [onlyFlagged, setOnlyFlagged] = useState(false);
+  const [onlyMissing, setOnlyMissing] = useState(false);
   const update = (u, body) => {
     setError(null);
     api(`/api/admin/users/${u.id}`, { method: "PATCH", body }).then(users.reload, (e) => setError(e.message));
@@ -366,6 +367,7 @@ function Users({ onChange }) {
   const rows = (users.data || [])
     .filter((u) => !needle || `${u.display_name} ${u.email}`.toLowerCase().includes(needle))
     .filter((u) => !onlyFlagged || u.flags.length)
+    .filter((u) => !onlyMissing || (u.approved && u.is_active && u.missing?.length))
     // People waiting for approval always come first.
     .sort((a, b) => a.approved - b.approved || USER_SORTS[sort][1](a, b));
   return (
@@ -386,6 +388,10 @@ function Users({ onChange }) {
         <label className="check">
           <input type="checkbox" checked={onlyFlagged} onChange={(e) => setOnlyFlagged(e.target.checked)} /> Only those
           with flags
+        </label>
+        <label className="check" title="No FTP, LTHR, weight or time zone: TSS, zones, W/kg or days are off">
+          <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} /> Missing
+          training values
         </label>
         <button className="btn small" onClick={users.reload}>
           Refresh
@@ -499,6 +505,23 @@ function UserRow({ u, isMe, canDecide, open, toggle, update, reload }) {
                   {f}
                 </span>
               ))}
+            </div>
+          )}
+          {u.approved && u.is_active && u.missing?.length > 0 && (
+            <div className="small warn-text" title="Without these, TSS, zones, W/kg or local days are off">
+              No {u.missing.join(", ")}
+              {u.can_view_data && !isMe && (
+                <>
+                  {" · "}
+                  <Link to={`/athletes/${u.id}`}>set</Link>
+                </>
+              )}
+              {isMe && (
+                <>
+                  {" · "}
+                  <Link to="/profile">set</Link>
+                </>
+              )}
             </div>
           )}
           {!u.approved && !canDecide ? (

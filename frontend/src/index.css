@@ -3228,3 +3228,21 @@ button.mini-day {
 .event-form {
   margin: 0.5rem 0 1rem;
 }
+.feed-url {
+  flex: 1;
+  min-width: 16rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+}
+.notice-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--accent, #3b82f6);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent, #3b82f6) 8%, transparent);
+}

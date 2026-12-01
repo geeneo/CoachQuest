@@ -25,6 +25,7 @@ class EventFields(BaseModel):
     elevation_m: float | None = Field(default=None, ge=0, le=100000)
     days: int | None = Field(default=None, ge=1, le=60)
     website: str | None = Field(default=None, max_length=300)
+    location: str | None = Field(default=None, max_length=120)
     description: str | None = Field(default=None, max_length=3000)
     route_id: int | None = None  # one of the creator's saved routes: the course
 
@@ -61,7 +62,7 @@ def _changes(db: DbSession, user: User, body: EventFields) -> dict:
         f["start_time"] = f["start_time"].strftime("%H:%M") if f["start_time"] else None
     if "short_name" in f and f["short_name"] is None:
         f["short_name"] = ""
-    for k in ("website", "description"):
+    for k in ("website", "location", "description"):
         if k in f:
             f[k] = (f[k] or "").strip()
     if "route_id" in f:
@@ -187,6 +188,23 @@ def delete(event_id: int, user: User = Depends(current_user), db: DbSession = De
     race_events.remove(db, e)
     db.commit()
     return {"ok": True}
+
+
+class Merge(BaseModel):
+    into_id: int  # the event that stays
+
+
+@router.post("/{event_id}/merge")
+def merge(event_id: int, body: Merge, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+    """Admins: fold a duplicate event into another (entrants and course notes move; the duplicate goes)."""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Only an admin can merge events")
+    source, target = _event(db, event_id), _event(db, body.into_id)
+    if source.id == target.id:
+        raise HTTPException(status_code=422, detail="Pick another event to merge into")
+    out = race_events.merge(db, source, target)
+    db.commit()
+    return {**out, "event": race_events.event_out(db, target, user)}
 
 
 class Join(BaseModel):

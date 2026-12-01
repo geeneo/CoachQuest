@@ -8,7 +8,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DbSession
 
-from .. import accounts, auth_log, datefmt, mailer, profile_sync, runtime
+from .. import accounts, auth_log, datefmt, localtime, mailer, profile_sync, runtime
 from ..config import SESSION_COOKIE, settings
 from ..db import AuthEvent, Session, User, get_db, utcnow
 from ..deps import current_user
@@ -35,6 +35,7 @@ class Credentials(BaseModel):
 class Registration(Credentials):
     password: str = Field(min_length=12, max_length=256)
     display_name: str = Field(min_length=1, max_length=100)
+    timezone: str | None = Field(default=None, max_length=64)  # the browser's, so local days are right from day one
 
 
 def user_out(user: User) -> dict:
@@ -167,6 +168,7 @@ async def register(body: Registration, request: Request, response: Response, db:
         is_admin=is_admin,
         is_super_admin=is_super,
         approved=is_admin or (mode != "approval" and not accounts.super_approval_on()),
+        timezone=body.timezone if body.timezone and localtime.valid(body.timezone) else None,
     )
     db.add(user)
     db.commit()

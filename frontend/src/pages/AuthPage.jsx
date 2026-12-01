@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import Logo from "../components/Logo.jsx";
 import { useAuth } from "../lib/auth.jsx";
+import { browserTimezone } from "../lib/timezone.js";
 
 export default function AuthPage({ mode }) {
   const { login, register } = useAuth();
@@ -27,7 +28,10 @@ export default function AuthPage({ mode }) {
     setError(null);
     try {
       if (isRegister) {
-        const r = await register(form);
+        const r = await register({
+          ...form,
+          timezone: browserTimezone() || undefined,
+        });
         if (r?.pending) setPending(r.message);
       } else await login(form.email, form.password);
     } catch (err) {

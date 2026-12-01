@@ -43,14 +43,14 @@ def test_fetches_ahead_and_reminds_once(racer, strava_and_mail):  # noqa: F811
     calls, sent = strava_and_mail
     _setup(uid)
     out = asyncio.run(race_jobs.run(DAY_AFTER))
-    assert out == {"fetched": 1, "reminded": 1} and calls == ["race"]
+    assert out == {"fetched": 1, "reminded": 1, "week": 0} and calls == ["race"]
     with SessionLocal() as db:
         assert db.query(Activity).filter_by(external_id="race").one().detail["segments"][0]["id"] == 1
         assert db.get(Race, rid).reminded_at is not None
     to, subject, text = sent[0]
     assert to == "rider@example.com" and "Knysna Classic" in subject and f"/races/{rid}/review" in text
     # Again later that day: nothing fetched twice, no second email.
-    assert asyncio.run(race_jobs.run(DAY_AFTER)) == {"fetched": 1, "reminded": 0}
+    assert asyncio.run(race_jobs.run(DAY_AFTER)) == {"fetched": 1, "reminded": 0, "week": 0}
     assert calls == ["race"] and len(sent) == 1
 
 

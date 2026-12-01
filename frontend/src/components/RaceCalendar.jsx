@@ -121,6 +121,7 @@ export function PublishForm({ disciplines, onDone, event }) {
     elevation_m: init.elevation_m ?? "",
     discipline: init.discipline || "",
     website: init.website || "",
+    location: init.location || "",
     description: init.description || "",
     route_id: "",
   });
@@ -194,6 +195,10 @@ export function PublishForm({ disciplines, onDone, event }) {
             </option>
           ))}
         </select>
+      </label>
+      <label>
+        Start location
+        <input value={form.location} onChange={set("location")} placeholder="e.g. Swellendam" maxLength={120} />
       </label>
       <label className="wide">
         Website

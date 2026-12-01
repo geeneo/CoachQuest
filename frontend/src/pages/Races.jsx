@@ -1,10 +1,20 @@
-import { CalendarDays, CalendarPlus, CalendarRange, Gauge, Sparkles, Trash2, Trophy, X } from "lucide-react";
+import {
+  CalendarCheck,
+  CalendarDays,
+  CalendarPlus,
+  CalendarRange,
+  Gauge,
+  Sparkles,
+  Trash2,
+  Trophy,
+  X,
+} from "lucide-react";
 import RacePacing from "../components/RacePacing.jsx";
 import RaceCalendar from "../components/RaceCalendar.jsx";
 import { Fragment, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useApi } from "../hooks/useApi.js";
-import { api } from "../lib/api.js";
+import { api, download } from "../lib/api.js";
 import RoutePicker from "../components/RoutePicker.jsx";
 import { duration, shortDate } from "../lib/format.js";
 
@@ -108,6 +118,7 @@ export default function Races() {
         Use.
       </p>
       {!athleteId && <RaceCalendar disciplines={disciplines.data} onJoined={races.reload} />}
+      {!athleteId && <CalendarFeed />}
       {error && <div className="error">{error}</div>}
       <section className="card">
         <div className="table-wrap">
@@ -230,6 +241,16 @@ export default function Races() {
                           <CalendarPlus size={16} />
                         </button>
                       )
+                    )}
+                    {r.target_date && (
+                      <button
+                        className="icon-btn"
+                        title="Add to my phone's or computer's calendar (.ics)"
+                        aria-label={`Calendar file for ${r.name}`}
+                        onClick={() => download(`/api/races/${r.id}/calendar.ics`).catch((e) => setError(e.message))}
+                      >
+                        <CalendarCheck size={16} />
+                      </button>
                     )}
                     <button className="icon-btn" aria-label={`Delete ${r.name}`} onClick={() => remove(r)}>
                       <Trash2 size={16} />
@@ -616,5 +637,61 @@ function AddRace({ disciplines, athleteId, onAdded }) {
       </div>
       {error && <div className="error">{error}</div>}
     </form>
+  );
+}
+
+// My races in my calendar app: a feed address (with a secret in it) that the app keeps up to date.
+function CalendarFeed() {
+  const [feed, setFeed] = useState(null);
+  const [error, setError] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const get = (reset) =>
+    api(reset ? "/api/me/calendar-feed/reset" : "/api/me/calendar-feed", {
+      method: reset ? "POST" : "GET",
+    }).then(
+      (f) => (setFeed(f), setCopied(false)),
+      (e) => setError(e.message),
+    );
+  return (
+    <section className="card">
+      <h2>Your races in your calendar app</h2>
+      <p className="muted small">
+        Subscribe once (iPhone, Google Calendar, Outlook) and your races appear there, with their start time and target,
+        and follow every change. Each race also has a calendar button for a one-off file.
+      </p>
+      {!feed ? (
+        <button className="btn small" onClick={() => get(false)}>
+          <CalendarCheck size={14} /> Show my calendar address
+        </button>
+      ) : (
+        <>
+          <div className="row tight">
+            <input className="feed-url" readOnly value={feed.url} onFocus={(e) => e.target.select()} />
+            <button
+              className="btn small"
+              onClick={() => navigator.clipboard?.writeText(feed.url).then(() => setCopied(true))}
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+            <a className="btn small" href={feed.webcal}>
+              Open in my calendar app
+            </a>
+          </div>
+          <p className="muted small">
+            Google Calendar: Other calendars → From URL, and paste it. Anyone with this address sees your race names,
+            dates and targets: keep it to yourself.{" "}
+            <button
+              className="link-btn small"
+              onClick={() =>
+                confirm("Make a new address? Calendars subscribed to the old one stop getting your races.") && get(true)
+              }
+            >
+              Make a new address
+            </button>
+          </p>
+        </>
+      )}
+      {error && <div className="error">{error}</div>}
+    </section>
   );
 }

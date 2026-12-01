@@ -100,6 +100,14 @@ server {
         proxy_pass http://cq_api;
     }
 
+    # ---- an athlete's race calendar feed: calendar apps can't sign in, the secret is in the address ----
+    location ~ ^/api/calendar-feed/[A-Za-z0-9_-]+\.ics$ {
+        limit_req zone=cq_public burst=20 nodelay;
+        include /etc/nginx/conf.d/cq_proxy.inc;
+        proxy_set_header X-Auth-User-Id "";
+        proxy_pass http://cq_api;
+    }
+
     # ---- AI coach (plans, re-plans, assessments, chat): authenticated, slower rate, long timeout ----
     location ~ ^/api/athletes/[^/]+/(plans|plans/\d+/replan|coach/assessments|coach/chats)$ {
         auth_request /_auth;

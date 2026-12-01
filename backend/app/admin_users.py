@@ -105,6 +105,14 @@ def _storage(db: DbSession) -> dict[int, int]:
     return {uid: round(v) for uid, v in out.items()}
 
 
+# Training values whose absence makes numbers wrong: TSS and zones (FTP, LTHR), W/kg (weight), days (time zone).
+TRAINING_VALUES = (("ftp_watts", "FTP"), ("lthr_bpm", "LTHR"), ("weight_kg", "weight"), ("timezone", "time zone"))
+
+
+def missing_values(u: User) -> list[str]:
+    return [label for field, label in TRAINING_VALUES if not getattr(u, field)]
+
+
 def overview(db: DbSession) -> list[dict]:
     now = utcnow()
     month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -224,6 +232,7 @@ def overview(db: DbSession) -> list[dict]:
             attention += 1
         rows.append(
             {
+                "missing": missing_values(u),
                 "id": u.id,
                 "email": u.email,
                 "display_name": u.display_name,

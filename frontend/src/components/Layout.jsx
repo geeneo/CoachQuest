@@ -18,7 +18,9 @@ import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useApi } from "../hooks/useApi.js";
 import { useAuth } from "../lib/auth.jsx";
+import { api } from "../lib/api.js";
 import { dateTime } from "../lib/format.js";
+import { browserTimezone } from "../lib/timezone.js";
 import Logo from "./Logo.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
 
@@ -73,9 +75,55 @@ export default function Layout() {
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
       <main className="content">
         <ThemeToggle className="content-theme" />
+        <TimezonePrompt />
         <Outlet />
         <VersionFooter />
       </main>
+    </div>
+  );
+}
+
+// Asked once, for athletes without a time zone: days and weeks are counted in it (else UTC).
+function TimezonePrompt() {
+  const { user, setUser } = useAuth();
+  const tz = browserTimezone();
+  const key = "cq-tz-asked";
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [error, setError] = useState(null);
+  if (!user || user.timezone || !tz || tz === "UTC" || hidden) return null;
+  const dismiss = () => {
+    try {
+      localStorage.setItem(key, "1");
+    } catch {
+      /* private window */
+    }
+    setHidden(true);
+  };
+  const use = () =>
+    api("/api/me", { method: "PATCH", body: { timezone: tz } }).then(
+      (u) => setUser({ ...user, ...u, timezone: tz }),
+      (e) => setError(e.message),
+    );
+  return (
+    <div className="notice-bar">
+      <span>
+        Your time zone isn't set, so your days are counted in UTC. Use <strong>{tz}</strong>, from this device?
+      </span>
+      <span className="row tight">
+        <button className="btn small primary" onClick={use}>
+          Use {tz}
+        </button>
+        <button className="btn small" onClick={dismiss}>
+          Not now
+        </button>
+      </span>
+      {error && <div className="error">{error}</div>}
     </div>
   );
 }

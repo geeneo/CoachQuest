@@ -56,8 +56,10 @@ class User(Base):
     notify_inactivity: Mapped[bool] = mapped_column(Boolean, default=True)
     # Product news emails from the admins (news_email.py).
     notify_news: Mapped[bool] = mapped_column(Boolean, default=True)
-    # The day after a race: a reminder to write the post-race update (race_jobs.py).
+    # Race emails (race_jobs.py): a few days before a race, and the day after (write the post-race update).
     notify_races: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The secret in the address of the athlete's race calendar feed (calendar_ics.py); reset makes a new one.
+    calendar_token: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     # Deleting unused accounts (account_cleanup.py): an admin's "never delete", and the warnings sent.
     keep_account: Mapped[bool] = mapped_column(Boolean, default=False)
     # In the anonymised data for improving CoachQuest (data_export.py), unless the user opts out.
@@ -331,6 +333,8 @@ class Race(Base):
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # When the athlete was reminded to write the post-race update (race_jobs.py): once per race.
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # When the race-week email went (race_jobs.py): a few days before, once per race.
+    week_reminded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # The race calendar (race_events.py): the shared event this race is an entry in, whether the athlete
     # shows as entered to the other entrants, and whether they share their result with them afterwards.
     event_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
@@ -357,6 +361,7 @@ class RaceEvent(Base):
     # The course: a copy of a saved route (segments.py fields), copied to each entrant's routes on joining.
     route: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     website: Mapped[str] = mapped_column(String(300), default="")
+    location: Mapped[str] = mapped_column(String(120), default="")  # where it starts: for calendars
     description: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -877,6 +882,7 @@ _ADDED_COLUMNS = {
         "notify_inactivity": "BOOLEAN NOT NULL DEFAULT 1",
         "notify_news": "BOOLEAN NOT NULL DEFAULT 1",
         "notify_races": "BOOLEAN NOT NULL DEFAULT 1",
+        "calendar_token": "VARCHAR(64)",
         "keep_account": "BOOLEAN NOT NULL DEFAULT 0",
         "data_analysis": "BOOLEAN NOT NULL DEFAULT 1",
         "run_ftp_watts": "INTEGER",
@@ -906,6 +912,7 @@ _ADDED_COLUMNS = {
         "ai_monthly_limit": "INTEGER",
         "time_format": "VARCHAR(4)",
     },
+    "race_events": {"location": "VARCHAR(120) NOT NULL DEFAULT ''"},
     "races": {
         "target_seconds": "INTEGER",
         "ctl_advice": "JSON",
@@ -914,6 +921,7 @@ _ADDED_COLUMNS = {
         "riding": "VARCHAR(10)",
         "result": "JSON",
         "reminded_at": "DATETIME",
+        "week_reminded_at": "DATETIME",
         "event_id": "INTEGER",
         "share_entry": "BOOLEAN NOT NULL DEFAULT 1",
         "share_result": "BOOLEAN NOT NULL DEFAULT 0",

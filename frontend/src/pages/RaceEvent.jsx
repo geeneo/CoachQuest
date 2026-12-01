@@ -1,9 +1,10 @@
-import { Pencil, Trash2, Users } from "lucide-react";
+import { CalendarCheck, Merge, Pencil, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PublishForm } from "../components/RaceCalendar.jsx";
 import { useApi } from "../hooks/useApi.js";
-import { api } from "../lib/api.js";
+import { api, download } from "../lib/api.js";
+import { useAuth } from "../lib/auth.jsx";
 import { dateTime, formatDate } from "../lib/format.js";
 
 const FEELING = { 1: "Terrible", 2: "Hard going", 3: "OK", 4: "Good", 5: "Flying" };
@@ -24,6 +25,8 @@ export default function RaceEvent() {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState(null);
   const [show, setShow] = useState(true);
+  const [merging, setMerging] = useState(false);
+  const { user } = useAuth();
   const e = ev.data;
 
   const call = async (path, opts, then = ev.reload) => {
@@ -62,11 +65,29 @@ export default function RaceEvent() {
       <section className="card">
         <div className="row between">
           <h2>The event</h2>
-          {e.can_manage && (
-            <span className="row tight">
+          <span className="row tight">
+            <button
+              className="btn small"
+              title="A calendar file for your phone or computer"
+              onClick={() => download(`/api/race-events/${e.id}/calendar.ics`).catch((x) => setError(x.message))}
+            >
+              <CalendarCheck size={14} /> Add to my calendar
+            </button>
+            {user?.is_admin && (
+              <button
+                className="btn small"
+                title="This is a duplicate of another event"
+                onClick={() => setMerging(!merging)}
+              >
+                <Merge size={14} /> {merging ? "Close" : "Merge into…"}
+              </button>
+            )}
+            {e.can_manage && (
               <button className="btn small" onClick={() => setEditing(!editing)}>
                 <Pencil size={14} /> {editing ? "Close" : "Edit"}
               </button>
+            )}
+            {e.can_manage && (
               <button
                 className="btn small"
                 onClick={() =>
@@ -76,9 +97,24 @@ export default function RaceEvent() {
               >
                 <Trash2 size={14} /> Remove
               </button>
-            </span>
-          )}
+            )}
+          </span>
         </div>
+        {merging && (
+          <MergeForm
+            e={e}
+            onMerged={(r) => {
+              alert(
+                `Merged. ${r.entrants_moved} entr${r.entrants_moved === 1 ? "y" : "ies"} and ${r.notes_moved} note(s) moved` +
+                  (r.kept_apart
+                    ? `; ${r.kept_apart} athlete(s) were in both, their duplicate race is now just theirs.`
+                    : "."),
+              );
+              navigate(`/race-events/${r.event.id}`);
+            }}
+            setError={setError}
+          />
+        )}
         {editing ? (
           <PublishForm
             event={e}
@@ -89,6 +125,7 @@ export default function RaceEvent() {
           <>
             {e.description && <p>{e.description}</p>}
             <p className="small">
+              {e.location && <>Start: {e.location}. </>}
               {e.route && <>Course: {e.route.name}. </>}
               {e.website && (
                 <a href={e.website} target="_blank" rel="noreferrer">
@@ -339,5 +376,45 @@ function Notes({ e, reload, setError }) {
         <p className="muted small">Add the event to your races to write notes on it.</p>
       )}
     </section>
+  );
+}
+
+// Admins: this event is a duplicate of another; its entrants and course notes move there and it goes.
+function MergeForm({ e, onMerged, setError }) {
+  const soon = useApi("/api/race-events");
+  const past = useApi("/api/race-events?past=true");
+  const [into, setInto] = useState("");
+  const near = (x) => Math.abs(new Date(x.event_date) - new Date(e.event_date));
+  const seen = new Set();
+  const others = [...(soon.data || []), ...(past.data || [])]
+    .filter((x) => x.id !== e.id && !seen.has(x.id) && seen.add(x.id))
+    .sort((a, b) => near(a) - near(b));
+  const target = others.find((x) => String(x.id) === into);
+  const go = () =>
+    confirm(
+      `Merge "${e.name}" (${e.event_date}) into "${target.name}" (${target.event_date})? ` +
+        `Its entrants and course notes move there, blanks there are filled from it, and "${e.name}" is removed.`,
+    ) &&
+    api(`/api/race-events/${e.id}/merge`, {
+      method: "POST",
+      body: { into_id: target.id },
+    }).then(onMerged, (x) => setError(x.message));
+  return (
+    <div className="row tight wrap merge-form">
+      <label className="inline">
+        Keep this event instead
+        <select value={into} onChange={(x) => setInto(x.target.value)}>
+          <option value="">– pick the one that stays –</option>
+          {others.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.event_date} · {x.name} ({x.entrants} entered)
+            </option>
+          ))}
+        </select>
+      </label>
+      <button className="btn small primary" disabled={!target} onClick={go}>
+        Merge
+      </button>
+    </div>
   );
 }

@@ -77,6 +77,7 @@ def event_out(db: DbSession, e: RaceEvent, user: User, today: date | None = None
         if e.route
         else None,
         "website": e.website,
+        "location": e.location,
         "description": e.description,
         "created_by": creator.display_name if creator else None,
         "days_to_go": (e.event_date - today).days,
@@ -166,6 +167,37 @@ def remove(db: DbSession, e: RaceEvent) -> None:
     for race in entrants_q(db, e.id):
         race.event_id = None
     db.delete(e)
+
+
+MERGE_FILL = ("short_name", "discipline", "start_time", "distance_km", "elevation_m", "route", "website",
+              "location", "description")  # fmt: skip
+
+
+def merge(db: DbSession, source: RaceEvent, target: RaceEvent) -> dict:
+    """A duplicate (source) folded into the event that stays (target): its entrants and course notes move
+    over, and what the target leaves blank is taken from it. An athlete entered in both keeps their race
+    in the target; their other race stays theirs, off the calendar. The source is then removed."""
+    in_target = {r.user_id for r in entrants_q(db, target.id)}
+    moved = kept_apart = 0
+    for race in entrants_q(db, source.id):
+        if race.user_id in in_target:
+            race.event_id = None
+            kept_apart += 1
+        else:
+            race.event_id = target.id
+            in_target.add(race.user_id)
+            moved += 1
+    notes_moved = 0
+    for note in db.scalars(select(EventNote).where(EventNote.event_id == source.id)):
+        note.event_id = target.id
+        notes_moved += 1
+    for field in MERGE_FILL:
+        if not getattr(target, field) and getattr(source, field):
+            setattr(target, field, getattr(source, field))
+    target.updated_at = utcnow()
+    db.flush()
+    db.delete(source)
+    return {"entrants_moved": moved, "kept_apart": kept_apart, "notes_moved": notes_moved}
 
 
 def entrants(db: DbSession, e: RaceEvent, viewer: User) -> list[dict]:

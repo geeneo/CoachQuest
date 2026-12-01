@@ -222,7 +222,7 @@ export default function Profile() {
             disabled={user.emails_disabled}
             onChange={(e) => setForm({ ...form, notify_races: e.target.checked })}
           />
-          The day after a race, remind me to write my post-race update (while it's fresh)
+          Race emails: race week (start, target, course notes, the weather on the course) and, the day after, a reminder to write my post-race update
         </label>
         <label className="check wide">
           <input
