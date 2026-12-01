@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from app import geo, race_review, weather
-from app.db import Activity, Grant, Race, SessionLocal, User
+from app.db import AccessLog, Activity, Grant, Race, SessionLocal, User
 from app.providers import strava
 
 RACE_DAY = date(2026, 10, 4)
@@ -443,6 +443,18 @@ def test_admin_sees_every_rider_and_all_reviews(racer, make_user, monkeypatch):
     assert [s["name"] for s in d["standings"]] == ["Lerato", "Rider"]  # the athlete under their own name
     # The athlete themself doesn't see Lerato: she shares nothing with them.
     assert p.get(f"/api/athletes/me/races/{rid}/review").json()["others"] == []
+
+    # On the admin's own race of that day: every rider too, written to their access log.
+    with SessionLocal() as db:
+        db.add(_ride(aid, "a1", RACE_DAY, elapsed=7200))
+        db.add(Race(user_id=aid, code="k", name="Knysna", target_date=RACE_DAY, distance_km=60))
+        db.commit()
+        arace = db.query(Race).filter_by(user_id=aid).one().id
+        before = db.query(AccessLog).filter_by(athlete_id=oid, viewer_id=aid).count()
+    mine = admin.get(f"/api/athletes/me/races/{arace}/review").json()
+    assert {o["name"] for o in mine["others"]} == {"Lerato", "Rider"}
+    with SessionLocal() as db:
+        assert db.query(AccessLog).filter_by(athlete_id=oid, viewer_id=aid).count() > before
 
     rows = admin.get("/api/admin/race-reviews?days=3650").json()
     assert {(x["athlete"], x["post_race"]["official_time"]) for x in rows} == {("Rider", "2:09:30"), ("Lerato", "1:58")}

@@ -488,12 +488,14 @@ def visible_riders(db: DbSession, viewer: User, owner: User) -> list[tuple[User,
     """Athletes whose rides `viewer` may set beside `owner`'s race, and whether their post-race update too:
     an admin who sees all data, every active athlete (with their updates); the athlete themself, those who
     share their activities with them (their updates when they share their plans too, where races live).
-    Anyone else (a coach looking at the athlete's race): none, as those athletes shared with the athlete."""
-    if viewer.id != owner.id:
-        if not admin_sees_all(viewer):
-            return []
+    Anyone else (a coach looking at the athlete's race): none, as those athletes shared with the athlete.
+    An admin who sees all data sees every athlete on their own races too (written to those athletes' access
+    logs, as on anyone else's)."""
+    if admin_sees_all(viewer):
         users = db.scalars(select(User).where(User.id != owner.id, User.is_active)).all()
         return [(u, True) for u in users]
+    if viewer.id != owner.id:
+        return []
     grants = db.scalars(select(Grant).where(Grant.coach_id == viewer.id, Grant.status == "active")).all()
     out = []
     for g in grants:
