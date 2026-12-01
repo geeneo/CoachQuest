@@ -52,6 +52,11 @@ export default function Activities({ id, editable, labels = editable }) {
   const [search, setSearch] = useState("");
   const res = useApi(`/api/athletes/${id}/activities?${periodQuery(mode, range, month, year)}`);
   const races = useApi(labels ? `/api/athletes/${id}/races` : null);
+  // To make a race of a ride the athlete has no race for: the race calendar's events, and (someone else's
+  // list) the viewer's own races, on the ride's day.
+  const events = useApi(labels ? "/api/race-events?past=true" : null);
+  const soonEvents = useApi(labels ? "/api/race-events" : null);
+  const mine = useApi(labels && !editable ? "/api/athletes/me/races" : null);
   const prefs = useApi(labels ? `/api/athletes/${id}/preferences` : null);
   const types = useApi(labels ? "/api/activity-types" : null);
   const [rows, setRows] = useState([]);
@@ -69,6 +74,65 @@ export default function Activities({ id, editable, labels = editable }) {
   );
   const total = (f) => shown.reduce((s, r) => s + (f(r) || 0), 0);
   const raceName = Object.fromEntries((races.data || []).map((r) => [r.id, r.short_name || r.code]));
+
+  // Race templates for a ride: calendar events and the viewer's races within a day of it.
+  const templatesFor = (a) => {
+    const day = localDay(a.start_time);
+    const near = (d) => d && Math.abs(new Date(d) - new Date(day)) <= 86400000;
+    const seen = new Set((races.data || []).map((r) => r.name.toLowerCase()));
+    const out = [];
+    for (const e of [...(events.data || []), ...(soonEvents.data || [])]) {
+      if (near(e.event_date) && !seen.has(e.name.toLowerCase())) {
+        seen.add(e.name.toLowerCase());
+        out.push({ key: `ev:${e.id}`, label: `${e.short_name || e.name} (race calendar)`, src: e, event: true });
+      }
+    }
+    for (const r of mine.data || []) {
+      if (near(r.target_date) && !seen.has(r.name.toLowerCase())) {
+        seen.add(r.name.toLowerCase());
+        out.push({ key: `mine:${r.id}`, label: `${r.short_name || r.code} (like your race)`, src: r });
+      }
+    }
+    return out;
+  };
+
+  const newRace = async (a, choice) => {
+    const t = templatesFor(a).find((x) => x.key === choice);
+    const src = t?.src || {};
+    const name = t ? src.name : prompt("Name of the race (it is added to this athlete's races)", a.name);
+    if (!name) return;
+    const short = (src.short_name || "").slice(0, 20);
+    const base = (src.code || slug(short || name)).slice(0, 15) || "race";
+    const local = localDay(a.start_time);
+    const body = {
+      ...(editable ? {} : { athlete_id: Number(id) }),
+      name: name.slice(0, 120),
+      short_name: short || null,
+      target_date: local,
+      start_time: src.start_time || localTime(a.start_time),
+      distance_km: src.distance_km ?? (a.distance_km ? Math.round(a.distance_km) : null),
+      elevation_m: src.elevation_m ?? (a.elevation_m ? Math.round(a.elevation_m) : null),
+      discipline: src.discipline || null,
+      days: src.days || 1,
+    };
+    setError(null);
+    try {
+      let race;
+      for (const code of [base, `${base}-${local.slice(0, 4)}`, `${base}-${local.slice(0, 4)}-${a.id % 1000}`]) {
+        try {
+          race = await api("/api/races", { method: "POST", body: { ...body, code } });
+          break;
+        } catch (err) {
+          if (!/already a race with the code/.test(err.message)) throw err;
+        }
+      }
+      if (!race) throw new Error("Couldn't find a free code for the race; add it on the Races page.");
+      races.reload();
+      await edit(a, "race_id", race.id);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
   const edit = async (row, field, value) => {
     setError(null);
@@ -372,13 +436,28 @@ export default function Activities({ id, editable, labels = editable }) {
                   </td>
                   <td>
                     {labels ? (
-                      <select aria-label="Race" value={a.race_id ?? ""} onChange={(e) => edit(a, "race_id", e.target.value ? Number(e.target.value) : null)}>
+                      <select
+                        aria-label="Race"
+                        value={a.race_id ?? ""}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (v === "new" || v.includes(":")) newRace(a, v);
+                          else edit(a, "race_id", v ? Number(v) : null);
+                        }}
+                      >
                         <option value="">—</option>
                         {(races.data || []).map((r) => (
                           <option key={r.id} value={r.id}>
                             🏁 {r.short_name || r.code}
                           </option>
                         ))}
+                        {!a.race_id &&
+                          templatesFor(a).map((t) => (
+                            <option key={t.key} value={t.key}>
+                              ＋ {t.label}
+                            </option>
+                          ))}
+                        {!a.race_id && <option value="new">＋ New race from this ride…</option>}
                       </select>
                     ) : (
                       raceName[a.race_id] || (a.is_race ? "race" : "–")
@@ -426,3 +505,20 @@ export default function Activities({ id, editable, labels = editable }) {
     </section>
   );
 }
+
+// The ride's day and start where the browser is (start_time is UTC).
+const utc = (t) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : `${t}Z`);
+const pad = (n) => String(n).padStart(2, "0");
+function localDay(t) {
+  const d = utc(t);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function localTime(t) {
+  const d = utc(t);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+const slug = (s) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
