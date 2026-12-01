@@ -191,9 +191,11 @@ def profile_out(athlete, scopes: set[str]) -> dict:
             lthr_bpm=athlete.lthr_bpm,
             threshold_history=athlete.threshold_history or [],
             profile_sources={
-                k: v for k, v in (athlete.profile_sources or {}).items() if k != "birth_date"
+                k: v for k, v in (athlete.profile_sources or {}).items() if k != "birth_date" and not k.startswith("_")
             },  # who set each value
             max_hr_bpm=athlete.max_hr_bpm,
+            threshold_source=athlete.threshold_source or "auto",
+            threshold_mismatch=profile_sync.mismatches(athlete),  # Garmin and Strava disagree
             timezone=athlete.timezone,
             goal=athlete.goal,
             age=profile_sync.age(athlete.birth_date),  # the age, never the birth date itself

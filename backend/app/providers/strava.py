@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from .. import activity_delete, runtime, sync_options
+from .. import activity_delete, profile_sync, runtime, sync_options
 from ..config import settings
 from ..db import Activity, Connection, User, UserStravaApp, utcnow
 from ..fitness import score
@@ -27,7 +27,9 @@ AUTH_URL = "https://www.strava.com/oauth/authorize"
 TOKEN_URL = "https://www.strava.com/oauth/token"
 API = "https://www.strava.com/api/v3"
 # read_all: the athlete's private routes too (Strava saves routes private by default).
-SCOPE = "read,read_all,activity:read_all"
+# profile:read_all: the FTP saved in the athlete's Strava settings (profile_sync.py); links made before it
+# was asked for don't have it until the athlete connects Strava again.
+SCOPE = "read,read_all,profile:read_all,activity:read_all"
 INITIAL_DAYS = 180
 
 
@@ -263,6 +265,12 @@ async def sync(db: DbSession, conn: Connection) -> int:
                     _upsert(db, user, item)
                 count += len(items)
                 page += 1
+            if reads_profile(conn):
+                resp = await client.get(f"{API}/athlete", headers={"Authorization": f"Bearer {token}"})
+                if resp.status_code == 200:
+                    thresholds = parse_athlete(resp.json())
+                    if thresholds:
+                        profile_sync.apply_from_provider(db, user, "strava", thresholds)
         conn.last_sync_at = utcnow()
         conn.status = "active"
         conn.last_error = None
@@ -275,6 +283,7 @@ async def sync(db: DbSession, conn: Connection) -> int:
         log.warning("Strava sync failed for user %s: %s", conn.user_id, exc)
     db.commit()
     if conn.status == "active":
+        await profile_sync.warn_mismatch(db, user)
         from .. import strava_notes  # here, not at the top: strava_notes imports this module
 
         await strava_notes.auto(db, conn)
@@ -467,6 +476,17 @@ async def update_activity(db: DbSession, conn: Connection, activity_id: str, cha
             raise LookupError("Not on Strava (deleted, or not yours)")
         resp.raise_for_status()
         return resp.json()
+
+
+def reads_profile(conn: Connection) -> bool:
+    """Whether the athlete let us read their full profile (their FTP): links made since it was asked for."""
+    return "profile:read_all" in (decrypt_json(conn.token_enc).get("scope") or "").split(",")
+
+
+def parse_athlete(athlete: dict) -> dict:
+    """The FTP the athlete saved in their Strava settings (Strava has no threshold HR or max HR to read)."""
+    ftp = athlete.get("ftp") if isinstance(athlete, dict) else None
+    return {"ftp_watts": int(ftp)} if isinstance(ftp, int | float) and 50 <= ftp <= 600 else {}
 
 
 def sees_private_routes(conn: Connection) -> bool:

@@ -376,6 +376,8 @@ async def sync(db: DbSession, conn: Connection) -> int:
     conn.status = "active"
     conn.last_error = None
     db.commit()
+    if thresholds:
+        await profile_sync.warn_mismatch(db, user)
     return len(wellness) + len(activities or [])
 
 

@@ -58,6 +58,9 @@ class User(Base):
     notify_news: Mapped[bool] = mapped_column(Boolean, default=True)
     # Race emails (race_jobs.py): a few days before a race, and the day after (write the post-race update).
     notify_races: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Where FTP, threshold HR and max HR come from (profile_sync.py): "auto" (the latest change from Garmin
+    # or Strava), "garmin", "strava", or "manual" (only what's typed in; synced values are only shown).
+    threshold_source: Mapped[str] = mapped_column(String(10), default="auto")
     # The secret in the address of the athlete's race calendar feed (calendar_ics.py); reset makes a new one.
     calendar_token: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     # Deleting unused accounts (account_cleanup.py): an admin's "never delete", and the warnings sent.
@@ -882,6 +885,7 @@ _ADDED_COLUMNS = {
         "notify_inactivity": "BOOLEAN NOT NULL DEFAULT 1",
         "notify_news": "BOOLEAN NOT NULL DEFAULT 1",
         "notify_races": "BOOLEAN NOT NULL DEFAULT 1",
+        "threshold_source": "VARCHAR(10) NOT NULL DEFAULT 'auto'",
         "calendar_token": "VARCHAR(64)",
         "keep_account": "BOOLEAN NOT NULL DEFAULT 0",
         "data_analysis": "BOOLEAN NOT NULL DEFAULT 1",

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../lib/api.js";
 import { dateTime } from "../lib/format.js";
 import ThresholdHistory from "./ThresholdHistory.jsx";
+import { MismatchWarning, SourceSelect } from "./ThresholdSource.jsx";
 import TpThresholdImport from "./TpThresholdImport.jsx";
 import { ZONES } from "../pages/Profile.jsx";
 
@@ -16,6 +17,7 @@ function source(a, k) {
   const s = a.profile_sources?.[k];
   if (s?.source === "coach") return `Set by ${s.by || "a coach"}, ${dateTime(s.at)}`;
   if (s?.source === "garmin") return `From Garmin, ${dateTime(s.at)}`;
+  if (s?.source === "strava") return `From Strava, ${dateTime(s.at)}`;
   if (a[k] != null) return "Entered by the athlete";
   return null;
 }
@@ -27,6 +29,7 @@ export default function AthleteThresholds({ id, athlete, readOnly }) {
     ...Object.fromEntries(FIELDS.map(([k]) => [k, athlete[k] ?? ""])),
     weight_kg: athlete.weight_kg ?? "",
     timezone: athlete.timezone ?? "",
+    threshold_source: athlete.threshold_source || "auto",
   }));
   // Weight only with the weight share (an admin sees it all); the time zone with the profile.
   const hasWeight = athlete.weight_kg !== undefined;
@@ -47,11 +50,15 @@ export default function AthleteThresholds({ id, athlete, readOnly }) {
       if (w !== (a.weight_kg ?? null)) body.weight_kg = w;
     }
     if (form.timezone && form.timezone !== (a.timezone ?? "")) body.timezone = form.timezone;
+    if (form.threshold_source !== (a.threshold_source || "auto")) body.threshold_source = form.threshold_source;
     if (!Object.keys(body).length) return setMsg({ ok: "Nothing changed." });
     if (correct) body.correct_history = true;
     try {
-      const out = await api(`/api/athletes/${id}/thresholds`, { method: "PATCH", body });
+      await api(`/api/athletes/${id}/thresholds`, { method: "PATCH", body });
+      // The athlete as they are now (a chosen app's values are taken at once).
+      const out = await api(`/api/athletes/${id}`);
       setA({ ...a, ...out });
+      setForm((f) => ({ ...f, ...Object.fromEntries(FIELDS.map(([k]) => [k, out[k] ?? ""])) }));
       setMsg({
         ok: correct
           ? "Saved for every workout, earlier ones too. Training load was recalculated."
@@ -97,6 +104,12 @@ export default function AthleteThresholds({ id, athlete, readOnly }) {
             <span className="hint">W/kg and race estimates</span>
           </label>
         )}
+        <MismatchWarning mismatch={a.threshold_mismatch} choice={a.threshold_source} who="their" />
+        <SourceSelect
+          value={form.threshold_source}
+          disabled={readOnly}
+          onChange={(threshold_source) => setForm({ ...form, threshold_source })}
+        />
         <label>
           Time zone
           <select value={form.timezone} disabled={readOnly} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>

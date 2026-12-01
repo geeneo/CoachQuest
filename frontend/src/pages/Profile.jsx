@@ -8,6 +8,7 @@ import { DATE_FORMATS, dateTime, formatDate } from "../lib/format.js";
 import { EVENT as THEME_EVENT, getTheme, setTheme } from "../lib/theme.js";
 import { MySignIns } from "../components/SignInLog.jsx";
 import ThresholdHistory from "../components/ThresholdHistory.jsx";
+import { MismatchWarning, SourceSelect } from "../components/ThresholdSource.jsx";
 import TpThresholdImport from "../components/TpThresholdImport.jsx";
 
 const NUMBER_FIELDS = [
@@ -25,7 +26,8 @@ function sourceLine(user, k) {
   if (k === "weight_kg" && user.weight_source === "garmin") return `From Garmin, weighed ${dateTime(user.weight_updated_at)}`;
   const src = user.profile_sources?.[k];
   if (src?.source === "coach") return `Set by your coach ${src.by || ""}, ${dateTime(src.at)}`;
-  if (user.profile_sources?.[k]?.source === "garmin") return `From Garmin, ${dateTime(user.profile_sources[k].at)}`;
+  if (src?.source === "garmin") return `From Garmin, ${dateTime(src.at)}`;
+  if (src?.source === "strava") return `From Strava, ${dateTime(src.at)}`;
   if (user[k] != null) return "Entered by you";
   return null;
 }
@@ -43,6 +45,7 @@ export default function Profile() {
     notify_news: user.notify_news ?? true,
     data_analysis: user.data_analysis ?? true,
     timezone: user.timezone || "",
+    threshold_source: user.threshold_source || "auto",
     date_format: user.date_format || "d_mon_y",
     time_format: user.time_format || "24h",
     birth_date: user.birth_date || "",
@@ -55,18 +58,43 @@ export default function Profile() {
   useEffect(() => {
     api("/api/me/profile/synced").then(setSynced, () => {});
   }, []);
-  const takeSynced = async (k) => {
+  const takeSynced = async (k, provider) => {
     setMsg(null);
     try {
-      const updated = await api("/api/me/profile/use-synced", { method: "POST", body: { field: k } });
+      const updated = await api("/api/me/profile/use-synced", { method: "POST", body: { field: k, provider } });
       setUser(updated);
       setForm((f) => ({ ...f, [k]: updated[k] ?? "" }));
-      setMsg({ ok: k === "weight_kg" ? "Weight taken from your weigh-in." : "Taken from Garmin. Training load was recalculated." });
+      setMsg({
+        ok:
+          k === "weight_kg"
+            ? "Weight taken from your weigh-in."
+            : `Taken from ${provider === "strava" ? "Strava" : "Garmin"}. Training load was recalculated.`,
+      });
     } catch (err) {
       setMsg({ error: err.message });
     }
   };
   const syncedLine = (k, unit = "") => {
+    const all = synced[k]?.all;
+    if (all?.length) {
+      const differ = all.filter((x) => String(x.value) !== String(user[k] ?? ""));
+      if (!differ.length) return null;
+      return (
+        <span className="hint source">
+          {differ.map((x, i) => (
+            <span key={x.provider}>
+              {i > 0 && " · "}
+              {x.source}: {x.value}
+              {unit ? ` ${unit}` : ""}
+              {x.day ? `, ${formatDate(x.day)}` : ""} ·{" "}
+              <button type="button" className="link-btn small" onClick={() => takeSynced(k, x.provider)}>
+                Use this
+              </button>
+            </span>
+          ))}
+        </span>
+      );
+    }
     const x = synced[k];
     if (!x || String(x.value) === String(user[k] ?? "")) return null;
     const when = x.day ? (k === "weight_kg" ? `, weighed ${formatDate(x.day)}` : `, ${formatDate(x.day)}`) : "";
@@ -98,6 +126,7 @@ export default function Profile() {
       notify_races: form.notify_races,
       notify_news: form.notify_news,
       data_analysis: form.data_analysis,
+      threshold_source: form.threshold_source,
       ...(form.timezone ? { timezone: form.timezone } : {}),
       // Only when changed, so saving other fields doesn't mark a Garmin birth date as typed in.
       ...((form.birth_date || null) !== (user.birth_date || null) ? { birth_date: form.birth_date || null } : {}),
@@ -123,6 +152,11 @@ export default function Profile() {
     <>
       <h1>Profile</h1>
       <form className="card grid-form" onSubmit={save}>
+        <MismatchWarning
+          mismatch={user.threshold_mismatch}
+          choice={user.threshold_source}
+          onUse={(field, provider) => takeSynced(field, provider)}
+        />
         <label>
           Name
           <input value={form.display_name} onChange={set("display_name")} required maxLength={100} />
@@ -136,6 +170,10 @@ export default function Profile() {
             {syncedLine(k, UNITS[k])}
           </label>
         ))}
+        <SourceSelect
+          value={form.threshold_source}
+          onChange={(threshold_source) => setForm({ ...form, threshold_source })}
+        />
         <label className="check wide">
           <input type="checkbox" checked={correct} onChange={(e) => setCorrect(e.target.checked)} />
           My FTP, run threshold power or threshold HR above were wrong: correct earlier workouts too (otherwise a

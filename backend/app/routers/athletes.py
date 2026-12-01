@@ -66,6 +66,7 @@ class ProfileUpdate(BaseModel):
     notify_inactivity: bool | None = None
     notify_news: bool | None = None
     notify_races: bool | None = None
+    threshold_source: Literal["auto", "garmin", "strava", "manual"] | None = None
     data_analysis: bool | None = None
     timezone: str | None = Field(default=None, max_length=64)
     birth_date: date | None = None
@@ -105,6 +106,7 @@ def wellness_weight(db: DbSession, user: User, kg: float) -> None:
 def update_profile(body: ProfileUpdate, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
     changes = body.model_dump(exclude_unset=True)
     correct = changes.pop("correct_history", False)
+    source = changes.pop("threshold_source", None)
     changed = {k for k, v in changes.items() if getattr(user, k) != v}  # the form sends every field
     if correct:
         changed |= {k for k in changes if k in THRESHOLD_FIELDS}
@@ -122,6 +124,8 @@ def update_profile(body: ProfileUpdate, user: User = Depends(current_user), db: 
     profile_sync.mark_manual(user, changed)  # a value a coach or Garmin set stays theirs until changed
     if {"ftp_watts", "lthr_bpm", "run_ftp_watts"} & changed:
         profile_sync.recalculate_tss(db, user)
+    if source and source != user.threshold_source:
+        profile_sync.set_source(db, user, source)  # after the form's values: the chosen app's win
     db.commit()
     return user_out(user)
 
@@ -169,6 +173,7 @@ class ThresholdsUpdate(BaseModel):
     max_hr_bpm: int | None = Field(default=None, ge=100, le=240)
     weight_kg: float | None = Field(default=None, ge=25, le=250)
     timezone: str | None = Field(default=None, max_length=64)
+    threshold_source: Literal["auto", "garmin", "strava", "manual"] | None = None
     correct_history: bool = False  # the values sent count for every earlier workout too
 
     @field_validator("timezone")
@@ -216,6 +221,7 @@ def set_athlete_thresholds(
     weight = changes.pop("weight_kg", None)
     if "timezone" in changes:
         target.timezone = changes.pop("timezone")
+    source = changes.pop("threshold_source", None)
     for key, value in changes.items():
         profile_sync.record_change(target, key, getattr(target, key), value, correct=correct)
         setattr(target, key, value)
@@ -226,6 +232,8 @@ def set_athlete_thresholds(
     profile_sync.mark_set_by(target, changes, user)
     if {"ftp_watts", "lthr_bpm", "run_ftp_watts"} & changes.keys():
         profile_sync.recalculate_tss(db, target)
+    if source and source != target.threshold_source:
+        profile_sync.set_source(db, target, source)
     db.commit()
     return profile_out(target, allowed_scopes(db, user, target.id))
 
@@ -287,13 +295,14 @@ def synced_profile_values(user: User = Depends(current_user), db: DbSession = De
 
 class UseSynced(BaseModel):
     field: Literal["ftp_watts", "lthr_bpm", "max_hr_bpm", "weight_kg", "birth_date"]
+    provider: Literal["garmin", "strava"] | None = None  # when both have a value
 
 
 @router.post("/me/profile/use-synced")
 def use_synced_value(body: UseSynced, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
     """Take the synced value for one field instead of the one typed in."""
     try:
-        profile_sync.use_synced(db, user, body.field)
+        profile_sync.use_synced(db, user, body.field, body.provider)
     except KeyError:
         raise HTTPException(status_code=404, detail="No synced value for that field yet") from None
     db.commit()
