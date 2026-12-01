@@ -91,6 +91,12 @@ def allowed_scopes(db: DbSession, viewer: User, athlete_id: int) -> set[str]:
     return set(grant.scopes) & set(SCOPES)
 
 
+def admin_may_edit(viewer: User) -> bool:
+    """Admins change some of an athlete's data (activity labels, training values, races) while
+    admin_view_data is on, the setting that lets them see it; each change goes to the athlete's access log."""
+    return bool(viewer.is_admin) and runtime.get("admin_view_data") == "on"
+
+
 def is_friend(db: DbSession, viewer: User, athlete_id: int) -> bool:
     """Does `viewer` see this athlete's data as a friend (view only), not as their coach?"""
     grant = active_grant(db, athlete_id, viewer.id) if viewer.id != athlete_id else None

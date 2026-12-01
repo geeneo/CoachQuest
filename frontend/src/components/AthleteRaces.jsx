@@ -12,7 +12,7 @@ function place(pos, size) {
 
 // An athlete's races for whoever looks at them (coach, admin, the athlete): the upcoming ones with their
 // target, the past ones with the post-race update in short and a link to the full race review.
-export default function AthleteRaces({ id, isMe }) {
+export default function AthleteRaces({ id, isMe, canEdit }) {
   const races = useApi(`/api/athletes/${id}/races`);
   if (races.loading) return <p className="muted">Loading races…</p>;
   if (races.error) return <div className="error">{races.error.message}</div>;
@@ -22,10 +22,16 @@ export default function AthleteRaces({ id, isMe }) {
     <section className="card">
       <div className="row between">
         <h2>Races</h2>
-        {isMe && (
+        {isMe ? (
           <Link to="/races" className="small">
             Manage races
           </Link>
+        ) : (
+          canEdit && (
+            <Link to={`/athletes/${id}/races/edit`} className="btn small">
+              Edit races
+            </Link>
+          )
         )}
       </div>
       <p className="muted small">Past races open their review: the ride, the post-race update, earlier years, segments and weather.</p>

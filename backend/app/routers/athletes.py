@@ -25,7 +25,15 @@ from .. import (
 from ..activity_types import CHOICES
 from ..datefmt import DATE_FORMATS, TIME_FORMATS
 from ..db import AccessLog, Activity, Connection, Grant, Race, User, WellnessDay, get_db, utcnow
-from ..deps import active_grant, allowed_scopes, current_user, is_friend, require_scope, resolve_athlete_id
+from ..deps import (
+    active_grant,
+    admin_may_edit,
+    allowed_scopes,
+    current_user,
+    is_friend,
+    require_scope,
+    resolve_athlete_id,
+)
 from ..fitness import THRESHOLD_FIELDS
 from ..providers import garmin, strava
 from ..queries import (
@@ -344,6 +352,7 @@ def athlete_summary(athlete: str, user: User = Depends(current_user), db: DbSess
     )
     out["can_label"] = can_label(user, a.id)  # the activity labels (type, race, note tag) are editable
     out["can_edit_profile"] = can_edit_profile(db, user, a.id, scopes)  # FTP, LTHR, weight, time zone
+    out["can_edit_races"] = a.id == user.id or admin_may_edit(user)  # races and post-race updates
     out.update(profile_out(a, scopes))
     conns = db.scalars(
         select(Connection).where(Connection.user_id == a.id, Connection.provider.in_(("strava", "garmin")))
@@ -380,7 +389,7 @@ def activity_types(_: User = Depends(current_user)):
 def can_label(user: User, athlete_id: int) -> bool:
     """Who may change an activity's labels (type, race, note tag): the athlete, and admins while
     admin_view_data is on (the setting that lets them see athletes' data at all)."""
-    return user.id == athlete_id or (user.is_admin and runtime.get("admin_view_data") == "on")
+    return user.id == athlete_id or admin_may_edit(user)
 
 
 class ActivityEdit(BaseModel):

@@ -90,7 +90,7 @@ export default function AthleteView({ self }) {
       {current === "overview" && !self && scopes.has("profile") && (
         <AthleteThresholds id={id} athlete={s} readOnly={!s.can_edit_profile} />
       )}
-      {current === "races" && <AthleteRaces id={id} isMe={!!self} />}
+      {current === "races" && <AthleteRaces id={id} isMe={!!self} canEdit={!!s.can_edit_races} />}
       {current === "activities" && <Activities id={id} editable={!!self} labels={!!(self || s.can_label)} />}
       {current === "calendar" && <TrainingCalendar id={id} isMe={!!self} />}
       {current === "coach" && (

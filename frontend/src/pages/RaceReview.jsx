@@ -165,7 +165,7 @@ export default function RaceReview() {
       {d.ride && (
         <section className="card">
           <h2>{d.stage ? `Day ${d.stage.day}: your ride` : "Your ride"}</h2>
-          {d.own && d.candidates.length > 1 && (
+          {d.can_edit && d.candidates.length > 1 && (
             <RidePicker key={`${base}#picker`} raceId={raceId} stage={stage} d={d} reload={res.reload} />
           )}
           <RideStats r={d.ride} target={race.target_time} />
@@ -190,7 +190,7 @@ export default function RaceReview() {
           <PlanVsRace
             key={`${base}#plan`}
             p={pacing}
-            own={d.own}
+            own={d.can_edit}
             raceId={raceId}
             ask={setPaceAsk}
             saved={{ basis: d.result.pace_basis, neutral_km: d.result.neutral_km }}
@@ -210,7 +210,7 @@ export default function RaceReview() {
         />
       )}
 
-      {d.own ? (
+      {d.can_edit ? (
         <PostRaceForm key={`${base}#form`} raceId={raceId} result={d.result} reload={res.reload} />
       ) : (
         <PostRaceRead result={d.result} />
@@ -318,9 +318,9 @@ export default function RaceReview() {
         </section>
       )}
 
-      <OfficialResults key={`${base}#results`} raceId={raceId} own={d.own} results={d.results} reload={res.reload} />
+      <OfficialResults key={`${base}#results`} raceId={raceId} own={d.can_edit} results={d.results} reload={res.reload} />
 
-      {(d.own || d.standings.length > 0) && (
+      {(d.can_edit || d.standings.length > 0) && (
         <Riders key={`${base}#riders`} raceId={raceId} d={d} reload={res.reload} />
       )}
     </>
@@ -1299,9 +1299,9 @@ function Riders({ raceId, d, reload }) {
           )}
         </>
       )}
-      {d.own && (
+      {d.can_edit && (
         <>
-          <h3>Riders you add</h3>
+          <h3>{d.own ? "Riders you add" : `Riders ${d.athlete.name} added`}</h3>
           {rows.map((r, i) => (
             <div key={i} className="rider-row">
               <input value={r.name} onChange={(e) => change(i, "name", e.target.value)} placeholder="Name" maxLength={80} aria-label="Rider name" />

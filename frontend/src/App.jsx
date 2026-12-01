@@ -55,6 +55,7 @@ export default function App() {
         <Route path="races" element={<Races />} />
         <Route path="races/:raceId/review" element={<RaceReview />} />
         <Route path="athletes/:athleteId/races/:raceId/review" element={<RaceReview />} />
+        <Route path="athletes/:athleteId/races/edit" element={<Races />} />
         <Route path="profile" element={<Profile />} />
         <Route path="glossary" element={<Glossary />} />
         <Route path="news" element={<News />} />

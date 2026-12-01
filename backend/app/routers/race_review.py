@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session as DbSession
 
 from .. import localtime, race_analysis, race_debrief, race_results, race_review
 from ..coach import CoachError
-from ..db import Activity, Race, User, get_db
-from ..deps import current_user, require_scope, resolve_athlete_id
+from ..db import AccessLog, Activity, Race, User, get_db
+from ..deps import admin_may_edit, current_user, require_scope, resolve_athlete_id
 from ..race_estimate import format_time, parse_time
 from .races import race_out
 
@@ -104,6 +104,7 @@ async def review(
         "stages": race_review.riding_stages(race),
         "stage": view.stage if stage else None,
         "own": own,
+        "can_edit": own or admin_may_edit(user),  # the post-race update, results, riders (not the AI debrief)
         "athlete": {"id": owner.id, "name": owner.display_name},
         "result": result_out(race),
         "ride": me,
@@ -282,10 +283,10 @@ def save_result(
     db: DbSession = Depends(get_db),
 ):
     """The post-race update: only the fields sent change; an empty value clears one. With `stage`, only the
-    ride picked for that day of a stage race (the rest is the whole event's)."""
-    race = db.get(Race, race_id)
-    if race is None or race.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Race not found")
+    ride picked for that day of a stage race (the rest is the whole event's). The athlete's own race, or an
+    admin's change to an athlete's (_own_race)."""
+    race = _own_race(db, user, race_id)
+    athlete = _athlete_of(db, race, user)
     res = dict(race.result or {})
     fields = body.model_dump(exclude_unset=True)
     if stage:
@@ -293,7 +294,7 @@ def save_result(
         aid = fields.get("activity_id")
         if set(fields) - {"activity_id"}:
             raise HTTPException(status_code=422, detail="For a stage, only its ride can be picked")
-        if aid is not None and aid not in {a.id for a in race_review.candidates(db, user, view)}:
+        if aid is not None and aid not in {a.id for a in race_review.candidates(db, athlete, view)}:
             raise HTTPException(status_code=422, detail="Pick one of your sessions on that day")
         rides = dict(res.get("stage_rides") or {})
         if aid is None:
@@ -306,7 +307,7 @@ def save_result(
         return result_out(race)
     if "activity_id" in fields:
         aid = fields.pop("activity_id")
-        if aid is not None and aid not in {a.id for a in race_review.candidates(db, user, race)}:
+        if aid is not None and aid not in {a.id for a in race_review.candidates(db, athlete, race)}:
             raise HTTPException(status_code=422, detail="Pick one of your sessions on the race's day")
         old = db.get(Activity, res.get("activity_id")) if res.get("activity_id") else None
         if old is not None and old.race_id == race.id:
@@ -383,11 +384,19 @@ class ResultsMe(BaseModel):
     index: int | None = Field(default=None, ge=0, le=race_results.MAX_ROWS)
 
 
-def _own_race(db: DbSession, user: User, race_id: int) -> Race:
+def _own_race(db: DbSession, user: User, race_id: int, write: bool = True) -> Race:
+    """The athlete's own race, or any athlete's for an admin who may edit (deps.admin_may_edit): their
+    change is written to the athlete's access log. The AI debrief stays the athlete's (their allowance)."""
     race = db.get(Race, race_id)
-    if race is None or race.user_id != user.id:
+    if race is None or (race.user_id != user.id and not admin_may_edit(user)):
         raise HTTPException(status_code=404, detail="Race not found")
+    if write and race.user_id != user.id:
+        db.add(AccessLog(athlete_id=race.user_id, viewer_id=user.id, resource="plans: post-race update changed"))
     return race
+
+
+def _athlete_of(db: DbSession, race: Race, user: User) -> User:
+    return user if race.user_id == user.id else db.get(User, race.user_id)
 
 
 def _place_me(race: Race, stored: dict) -> None:
@@ -421,8 +430,9 @@ def import_results(
     except race_results.ResultsError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     res = race.result or {}
-    ride = race_review.pick_ride(race, race_review.candidates(db, user, race))
-    me = race_results.find_me(rows, user.display_name, res.get("official_s"), ride.elapsed_s if ride else None)
+    athlete = _athlete_of(db, race, user)
+    ride = race_review.pick_ride(race, race_review.candidates(db, athlete, race))
+    me = race_results.find_me(rows, athlete.display_name, res.get("official_s"), ride.elapsed_s if ride else None)
     stored = {"rows": rows, "me": me, "imported_at": date.today().isoformat()}
     race.result = {**res, "results": stored}
     _place_me(race, stored)
@@ -454,7 +464,7 @@ def results_search(
     db: DbSession = Depends(get_db),
 ):
     """Lines of the results whose name has `q`: to find one's own when it wasn't found."""
-    race = _own_race(db, user, race_id)
+    race = _own_race(db, user, race_id, write=False)
     rows = ((race.result or {}).get("results") or {}).get("rows") or []
     words = race_results._norm(q).split()
     hits = [

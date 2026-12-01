@@ -1,7 +1,7 @@
 import { CalendarDays, Gauge, Sparkles, Trash2, Trophy, X } from "lucide-react";
 import RacePacing from "../components/RacePacing.jsx";
 import { Fragment, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useApi } from "../hooks/useApi.js";
 import { api } from "../lib/api.js";
 import RoutePicker from "../components/RoutePicker.jsx";
@@ -33,8 +33,12 @@ function toBody(field, raw) {
   return raw === "" ? null : raw;
 }
 
+// The athlete's own races (/races), or an athlete's for an admin (/athletes/:athleteId/races/edit).
 export default function Races() {
-  const races = useApi("/api/athletes/me/races");
+  const { athleteId } = useParams();
+  const who = athleteId || "me";
+  const athlete = useApi(athleteId ? `/api/athletes/${athleteId}` : null);
+  const races = useApi(`/api/athletes/${who}/races`);
   const disciplines = useApi("/api/races/disciplines");
   const [error, setError] = useState(null);
   const [asking, setAsking] = useState(null);
@@ -44,7 +48,7 @@ export default function Races() {
   useEffect(() => {
     if (openPacing) document.getElementById("race-pacing")?.scrollIntoView({ behavior: "smooth" });
   }, [openPacing]);
-  const favourites = useApi("/api/athletes/me/segments");
+  const favourites = useApi(`/api/athletes/${who}/segments`);
   const stagesOf = races.data?.find((r) => r.id === openStages);
   useEffect(() => {
     if (openStages) document.getElementById("race-days")?.scrollIntoView({ behavior: "smooth" });
@@ -79,7 +83,14 @@ export default function Races() {
 
   return (
     <>
-      <h1>Races</h1>
+      <h1>{athleteId ? `Races of ${athlete.data?.display_name || "the athlete"}` : "Races"}</h1>
+      {athleteId && (
+        <p className="notice small">
+          Admin: you're editing {athlete.data?.display_name || "this athlete"}'s races. Each change shows in their "Who
+          looked at my data" log. The AI coach's target CTL stays theirs to ask for.{" "}
+          <Link to={`/athletes/${athleteId}?tab=races`}>Back to their page</Link>
+        </p>
+      )}
       <p className="muted">
         Events you're training for. They show as a countdown on My training, can be linked to activities, and the AI
         coach plans toward the active ones (date and target CTL). Click a field and click away to save.
@@ -123,7 +134,7 @@ export default function Races() {
                         {f === "target_date" && (
                           <Cell race={r} field="start_time" label="Start" type="time" save={save} />
                         )}
-                        {f === "target_ctl" && r.target_time && r.days_to_go >= 0 && (
+                        {f === "target_ctl" && !athleteId && r.target_time && r.days_to_go >= 0 && (
                           <button
                             className="icon-btn"
                             title="Ask the AI coach for a target CTL for this time"
@@ -139,6 +150,7 @@ export default function Races() {
                   ))}
                   <td className="race-route">
                     <RoutePicker
+                      athleteId={who}
                       label={`Route of ${r.name}`}
                       saved={favourites.data?.favourites || []}
                       stravaLinked={!!favourites.data?.strava_linked}
@@ -175,7 +187,7 @@ export default function Races() {
                     {r.days_to_go != null && r.days_to_go <= 0 && (
                       <Link
                         className="icon-btn"
-                        to={`/races/${r.id}/review`}
+                        to={athleteId ? `/athletes/${athleteId}/races/${r.id}/review` : `/races/${r.id}/review`}
                         title="After the race: your time, earlier years, segments, weather and other riders"
                         aria-label={`After the race: ${r.name}`}
                       >
@@ -216,7 +228,11 @@ export default function Races() {
           </table>
         </div>
         {races.data?.length === 0 && <p className="muted">No races yet. Add your first one below.</p>}
-        <AddRace disciplines={disciplines.data || []} onAdded={races.reload} />
+        <AddRace
+          disciplines={disciplines.data || []}
+          athleteId={athleteId ? Number(athleteId) : null}
+          onAdded={races.reload}
+        />
       </section>
       {pacingOf && (
         <section className="card" id="race-pacing">
@@ -518,7 +534,7 @@ function Cell({ race, field, label, type, options, save }) {
   );
 }
 
-function AddRace({ disciplines, onAdded }) {
+function AddRace({ disciplines, athleteId, onAdded }) {
   const empty = { code: "", name: "", short_name: "", distance_km: "", elevation_m: "", discipline: "", riding: "", target_date: "", start_time: "", target_time: "", target_ctl: "", days: "1" };
   const [form, setForm] = useState(empty);
   const [error, setError] = useState(null);
@@ -532,7 +548,7 @@ function AddRace({ disciplines, onAdded }) {
         .map(([k, v]) => [k, toBody(k, v)]),
     );
     try {
-      await api("/api/races", { method: "POST", body });
+      await api("/api/races", { method: "POST", body: athleteId ? { ...body, athlete_id: athleteId } : body });
       setForm(empty);
       onAdded();
     } catch (err) {

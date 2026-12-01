@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session as DbSession
 
 from .. import localtime, pacing, race_stages, segments
 from ..activity_types import category
-from ..db import Connection, Plan, Race, Segment, User, get_db
-from ..deps import current_user, require_scope, resolve_athlete_id
+from ..db import AccessLog, Connection, Plan, Race, Segment, User, get_db
+from ..deps import admin_may_edit, current_user, require_scope, resolve_athlete_id
 from ..queries import activities_since
 from ..race_estimate import estimate, format_time, parse_time
 
@@ -78,6 +78,7 @@ class RaceFields(BaseModel):
 class RaceCreate(RaceFields):
     code: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=120)
+    athlete_id: int | None = None  # an admin adding a race for an athlete; else the user's own
 
 
 def race_out(r: Race, today: date | None = None) -> dict:
@@ -152,17 +153,26 @@ def _logged(db: DbSession, athlete: User, races: list[Race], out: list[dict]) ->
                 }
 
 
-def _own(db: DbSession, race_id: int, user: User) -> Race:
+def _own(db: DbSession, race_id: int, user: User, write: bool = True) -> Race:
+    """The athlete's own race, or any athlete's for an admin who may edit (deps.admin_may_edit); an admin's
+    change (`write`) is written to the athlete's access log."""
     race = db.get(Race, race_id)
-    if race is None or race.user_id != user.id:
+    if race is None or (race.user_id != user.id and not admin_may_edit(user)):
         raise HTTPException(status_code=404, detail="Race not found")
+    if write and race.user_id != user.id:
+        db.add(AccessLog(athlete_id=race.user_id, viewer_id=user.id, resource="plans: races changed"))
     return race
 
 
-def _check_route(db: DbSession, user: User, fields: dict) -> None:
+def _owner(db: DbSession, race: Race, user: User) -> User:
+    """Whose race it is: their weight, FTP and routes count, not an admin's."""
+    return user if race.user_id == user.id else db.get(User, race.user_id)
+
+
+def _check_route(db: DbSession, athlete_id: int, fields: dict) -> None:
     sid = fields.get("segment_id")
-    if sid is not None and sid not in {s.id for s in segments.for_athlete(db, user.id)}:
-        raise HTTPException(status_code=422, detail="That route isn't one of your saved routes")
+    if sid is not None and sid not in {s.id for s in segments.for_athlete(db, athlete_id)}:
+        raise HTTPException(status_code=422, detail="That route isn't one of the athlete's saved routes")
 
 
 def _tag_race(db: DbSession, race: Race) -> None:
@@ -211,16 +221,23 @@ def list_races(athlete: str, user: User = Depends(current_user), db: DbSession =
     # What the target time asks for (power, pace): the athlete's own view, as it uses their weight and FTP.
     out = [{**race_out(r), "result": result_summary(r)} for r in rows]
     _logged(db, db.get(User, athlete_id), list(rows), out)
-    if athlete_id == user.id:
-        return [{**o, "estimate": estimate(r, user)} for o, r in zip(out, rows, strict=True)]
+    if athlete_id == user.id or admin_may_edit(user):
+        owner = db.get(User, athlete_id)
+        return [{**o, "estimate": estimate(r, owner)} for o, r in zip(out, rows, strict=True)]
     return out
 
 
 @router.post("/races")
 def create_race(body: RaceCreate, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-    race = Race(user_id=user.id, code=body.code, name=body.name)
+    owner_id = body.athlete_id or user.id
+    if owner_id != user.id:
+        if not admin_may_edit(user) or db.get(User, owner_id) is None:
+            raise HTTPException(status_code=404, detail="Athlete not found")
+        db.add(AccessLog(athlete_id=owner_id, viewer_id=user.id, resource="plans: races changed"))
+    race = Race(user_id=owner_id, code=body.code, name=body.name)
     fields = body.model_dump(exclude_unset=True)
-    _check_route(db, user, fields)
+    fields.pop("athlete_id", None)
+    _check_route(db, owner_id, fields)
     _apply(race, fields)
     _tag_race(db, race)
     db.add(race)
@@ -228,7 +245,7 @@ def create_race(body: RaceCreate, user: User = Depends(current_user), db: DbSess
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail=f"You already have a race with the code {body.code!r}") from None
+        raise HTTPException(status_code=409, detail=f"There's already a race with the code {body.code!r}") from None
     return race_out(race)
 
 
@@ -236,7 +253,7 @@ def create_race(body: RaceCreate, user: User = Depends(current_user), db: DbSess
 def update_race(race_id: int, body: RaceFields, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
     race = _own(db, race_id, user)
     fields = body.model_dump(exclude_unset=True)
-    _check_route(db, user, fields)
+    _check_route(db, race.user_id, fields)
     _apply(race, fields)
     if "segment_id" in fields:
         _route_to_plan(db, race)
@@ -349,8 +366,8 @@ async def race_pacing(
     db: DbSession = Depends(get_db),
 ):
     """The pacing plan on the race's route for its target time (pacing.py)."""
-    race = _own(db, race_id, user)
-    _, p = await _pacing(db, race, user, group, stops)
+    race = _own(db, race_id, user, write=False)
+    _, p = await _pacing(db, race, _owner(db, race, user), group, stops)
     return pacing.public(p)
 
 
@@ -366,8 +383,8 @@ async def race_pacing_file(
     """The pacing course for a Garmin Edge (FIT: the Virtual Partner rides the plan) or as GPX."""
     if fmt not in ("fit", "gpx"):
         raise HTTPException(status_code=404, detail="Not found")
-    race = _own(db, race_id, user)
-    points, p = await _pacing(db, race, user, group, stops)
+    race = _own(db, race_id, user, write=False)
+    points, p = await _pacing(db, race, _owner(db, race, user), group, stops)
     name = race.short_name or race.code.upper()
     filename = f"{race.code}-pacing.{fmt}"
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}

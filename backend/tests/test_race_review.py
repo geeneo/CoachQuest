@@ -372,7 +372,8 @@ def test_admin_sees_an_athletes_post_race_update(racer, make_user, monkeypatch):
     d = r.json()
     assert d["own"] is False and d["athlete"]["name"] == "Rider"
     assert d["result"]["next_time"] == "Eat earlier" and d["ride"]["external_id"] == "me"
-    assert admin.request("PUT", f"/api/races/{rid}/result", json={"position": 1}).status_code == 404  # read only
+    # Admins may change it too now (it goes to the athlete's access log): test_admin_races.py.
+    assert admin.request("PUT", f"/api/races/{rid}/result", json={"position": 1}).status_code == 200
     with SessionLocal() as db:
         assert db.query(AccessLog).filter_by(athlete_id=uid, viewer_id=aid).count() >= 1
     # Without the setting the admin sees nothing.
