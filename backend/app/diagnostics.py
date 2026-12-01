@@ -114,7 +114,8 @@ def activities(db: DbSession, athlete: User, today: date) -> dict:
         )
     copies = len(visible) - len(kept)
     if copies:
-        items.append(_item("ok", f"{copies} copies of the same session from more than one source, counted once."))
+        what = "1 copy" if copies == 1 else f"{copies} copies"
+        items.append(_item("ok", f"{what} of the same session from more than one source, counted once."))
     if hidden:
         items.append(_item("ok", f"Left out as you chose: {', '.join(NAMES.get(h, h) for h in sorted(hidden))}."))
     synced = [src for src in by_source if src in NAMES]  # manual entries aren't a source to choose
@@ -258,7 +259,27 @@ def plan(db: DbSession, athlete: User, today: date, now: datetime) -> dict:
     return _section("plan", "Plan and calendar", items)
 
 
-def check(db: DbSession, athlete: User) -> dict:
+def for_viewer(sections: list[dict], athlete: User) -> list[dict]:
+    """The check as someone else (a coach, an admin) reads it. The athlete's Profile and Connections links
+    would open the viewer's own: a Profile fix links to the athlete's page instead, where their training
+    values are edited (by a coach with the profile share, or an admin), and a Connections fix is the
+    athlete's to make, so it says so and has no link."""
+    first = (athlete.display_name or "the athlete").split()[0]
+    for sec in sections:
+        for it in sec["items"]:
+            link = it.get("link") or ""
+            if link.startswith("/profile"):
+                it["fix"] = f"Set it on {first}'s page (Overview), or {first} sets it in their Profile."
+                it["link"] = f"/athletes/{athlete.id}"
+            elif link.startswith("/connections"):
+                fix = (it.get("fix") or "").replace("on Connections", "on their Connections")
+                it["fix"] = f"For {first}: {fix[0].lower()}{fix[1:]}" if fix else f"For {first}, on their Connections."
+                it.pop("link")
+    return sections
+
+
+def check(db: DbSession, athlete: User, viewer: User | None = None) -> dict:
+    """The data health check; `viewer`: who reads it (someone else gets the fixes addressed to the athlete)."""
     now = utcnow()
     today = localtime.today(athlete)
     sections = [
@@ -268,6 +289,8 @@ def check(db: DbSession, athlete: User) -> dict:
         wellness(db, athlete, today),
         plan(db, athlete, today, now),
     ]
+    if viewer is not None and viewer.id != athlete.id:
+        sections = for_viewer(sections, athlete)
     levels = [s["status"] for s in sections]
     return {
         "athlete": {"id": athlete.id, "name": athlete.display_name},

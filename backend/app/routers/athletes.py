@@ -159,14 +159,38 @@ class ThresholdsUpdate(BaseModel):
     run_ftp_watts: int | None = Field(default=None, ge=50, le=800)
     lthr_bpm: int | None = Field(default=None, ge=80, le=220)
     max_hr_bpm: int | None = Field(default=None, ge=100, le=240)
+    weight_kg: float | None = Field(default=None, ge=25, le=250)
+    timezone: str | None = Field(default=None, max_length=64)
     correct_history: bool = False  # the values sent count for every earlier workout too
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, v):
+        if v is not None and not localtime.valid(v):
+            raise ValueError("Pick a timezone from the list, e.g. Africa/Johannesburg")
+        return v
 
 
 def _coached(db: DbSession, user: User, athlete: str) -> User:
-    """The athlete a coach changes thresholds for: needs the profile share (friends and admins only look)."""
+    """The athlete whose training values someone else changes: a coach with the profile share (friends only
+    look), or an admin while admins may see athletes' data (can_label); the admin's change is written to
+    the athlete's access log."""
     athlete_id = resolve_athlete_id(athlete, user)
+    if athlete_id != user.id and can_label(user, athlete_id):
+        target = db.get(User, athlete_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail="Athlete not found")
+        db.add(AccessLog(athlete_id=target.id, viewer_id=user.id, resource="profile: training values changed"))
+        return target
     require_scope(db, user, athlete_id, "profile")
     return db.get(User, athlete_id)
+
+
+def can_edit_profile(db: DbSession, user: User, athlete_id: int, scopes: set[str]) -> bool:
+    """Whether `user` may change this athlete's training values (FTP, LTHR, max HR, weight, time zone)."""
+    if user.id == athlete_id or can_label(user, athlete_id):
+        return True
+    return "profile" in scopes and not is_friend(db, user, athlete_id)
 
 
 @router.patch("/athletes/{athlete}/thresholds")
@@ -178,9 +202,19 @@ def set_athlete_thresholds(
     target = _coached(db, user, athlete)
     changes = body.model_dump(exclude_unset=True)
     correct = changes.pop("correct_history", False)
+    if "weight_kg" in changes and not can_label(user, target.id):
+        require_scope(db, user, target.id, "weight")  # a coach needs the weight share for it
+    weight_sent = "weight_kg" in changes
+    weight = changes.pop("weight_kg", None)
+    if "timezone" in changes:
+        target.timezone = changes.pop("timezone")
     for key, value in changes.items():
         profile_sync.record_change(target, key, getattr(target, key), value, correct=correct)
         setattr(target, key, value)
+    if weight_sent:
+        target.weight_kg = weight
+        if weight:
+            wellness_weight(db, target, weight)  # the Wellness chart's weight line, as from the Profile
     profile_sync.mark_set_by(target, changes, user)
     if {"ftp_watts", "lthr_bpm", "run_ftp_watts"} & changes.keys():
         profile_sync.recalculate_tss(db, target)
@@ -309,6 +343,7 @@ def athlete_summary(athlete: str, user: User = Depends(current_user), db: DbSess
         and active_grant(db, a.id, user.id) is None
     )
     out["can_label"] = can_label(user, a.id)  # the activity labels (type, race, note tag) are editable
+    out["can_edit_profile"] = can_edit_profile(db, user, a.id, scopes)  # FTP, LTHR, weight, time zone
     out.update(profile_out(a, scopes))
     conns = db.scalars(
         select(Connection).where(Connection.user_id == a.id, Connection.provider.in_(("strava", "garmin")))

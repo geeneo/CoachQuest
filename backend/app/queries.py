@@ -194,6 +194,7 @@ def profile_out(athlete, scopes: set[str]) -> dict:
                 k: v for k, v in (athlete.profile_sources or {}).items() if k != "birth_date"
             },  # who set each value
             max_hr_bpm=athlete.max_hr_bpm,
+            timezone=athlete.timezone,
             goal=athlete.goal,
             age=profile_sync.age(athlete.birth_date),  # the age, never the birth date itself
         )

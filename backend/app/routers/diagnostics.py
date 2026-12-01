@@ -22,7 +22,7 @@ def _athlete(db: DbSession, user: User, athlete: str) -> User:
 
 @router.get("")
 def check(athlete: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-    return diagnostics.check(db, _athlete(db, user, athlete))
+    return diagnostics.check(db, _athlete(db, user, athlete), user)
 
 
 @router.get("/report.json")

@@ -483,7 +483,7 @@ function PullFromGarmin({ onPulled }) {
 }
 
 const BROWSER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const ZONES = (() => {
+export const ZONES = (() => {
   try {
     return Intl.supportedValuesOf("timeZone");
   } catch {

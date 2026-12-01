@@ -67,7 +67,7 @@ def test_connected_athlete(make_user):
     conns = " ".join(i["text"] for i in s["connections"]["items"])
     assert "Strava: connected, last synced 2 h ago." in conns and "Garmin rejected the sign-in" in conns
     assert s["connections"]["status"] == "bad"
-    assert any("1 copies" in i["text"] for i in s["activities"]["items"])
+    assert any("1 copy of" in i["text"] for i in s["activities"]["items"])
     assert any("No main activity source" in i["text"] for i in s["activities"]["items"])
     assert s["profile"]["status"] == "ok" and any("measured" in i["text"] for i in s["profile"]["items"])
     plan = " ".join(i["text"] for i in s["plan"]["items"])

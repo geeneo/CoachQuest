@@ -3,6 +3,7 @@ import { api } from "../lib/api.js";
 import { dateTime } from "../lib/format.js";
 import ThresholdHistory from "./ThresholdHistory.jsx";
 import TpThresholdImport from "./TpThresholdImport.jsx";
+import { ZONES } from "../pages/Profile.jsx";
 
 const FIELDS = [
   ["ftp_watts", "FTP (watts)", "Rides with power are scored by it"],
@@ -22,7 +23,13 @@ function source(a, k) {
 // A coach with the profile share sets an athlete's thresholds (training load and the plan's zones use them).
 export default function AthleteThresholds({ id, athlete, readOnly }) {
   const [a, setA] = useState(athlete);
-  const [form, setForm] = useState(() => Object.fromEntries(FIELDS.map(([k]) => [k, athlete[k] ?? ""])));
+  const [form, setForm] = useState(() => ({
+    ...Object.fromEntries(FIELDS.map(([k]) => [k, athlete[k] ?? ""])),
+    weight_kg: athlete.weight_kg ?? "",
+    timezone: athlete.timezone ?? "",
+  }));
+  // Weight only with the weight share (an admin sees it all); the time zone with the profile.
+  const hasWeight = athlete.weight_kg !== undefined;
   const [msg, setMsg] = useState(null);
   const [correct, setCorrect] = useState(false);
 
@@ -35,6 +42,11 @@ export default function AthleteThresholds({ id, athlete, readOnly }) {
       // A correction sends the thresholds even when unchanged, so they count for every earlier workout.
       if (v !== (a[k] ?? null) || (correct && k !== "max_hr_bpm")) body[k] = v;
     }
+    if (hasWeight) {
+      const w = form.weight_kg === "" ? null : Number(form.weight_kg);
+      if (w !== (a.weight_kg ?? null)) body.weight_kg = w;
+    }
+    if (form.timezone && form.timezone !== (a.timezone ?? "")) body.timezone = form.timezone;
     if (!Object.keys(body).length) return setMsg({ ok: "Nothing changed." });
     if (correct) body.correct_history = true;
     try {
@@ -54,10 +66,10 @@ export default function AthleteThresholds({ id, athlete, readOnly }) {
   return (
     <>
       <form className="card grid-form" onSubmit={save}>
-        <h2 className="wide">Thresholds</h2>
+        <h2 className="wide">Training values</h2>
         <p className="small muted wide">
-          {a.display_name}'s thresholds for training load (TSS, fitness and fatigue) and the AI coach's zones. They see in
-          their Profile that you set them.
+          {a.display_name}'s thresholds for training load (TSS, fitness and fatigue) and the AI coach's zones, their
+          weight and time zone. They see in their Profile that you set them.
         </p>
         {FIELDS.map(([k, label, hint]) => (
           <label key={k}>
@@ -72,6 +84,31 @@ export default function AthleteThresholds({ id, athlete, readOnly }) {
             {source(a, k) && <span className="hint source">{source(a, k)}</span>}
           </label>
         ))}
+        {hasWeight && (
+          <label>
+            Weight (kg)
+            <input
+              type="number"
+              step="0.1"
+              value={form.weight_kg}
+              disabled={readOnly}
+              onChange={(e) => setForm({ ...form, weight_kg: e.target.value })}
+            />
+            <span className="hint">W/kg and race estimates</span>
+          </label>
+        )}
+        <label>
+          Time zone
+          <select value={form.timezone} disabled={readOnly} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>
+            {!form.timezone && <option value="">Not set (UTC)</option>}
+            {ZONES.map((z) => (
+              <option key={z} value={z}>
+                {z.replaceAll("_", " ")}
+              </option>
+            ))}
+          </select>
+          <span className="hint">Which day a ride counts on</span>
+        </label>
         {!readOnly && (
           <label className="check wide">
             <input type="checkbox" checked={correct} onChange={(e) => setCorrect(e.target.checked)} />
